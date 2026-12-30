@@ -362,15 +362,28 @@ function drawRight() {
         : 0;
       const progress = S.duration > 0 ? Math.min(1, ela / S.duration) : 0;
       const maxVisible = 7;
-      const startLine = Math.floor(progress * Math.max(0, totalLines - maxVisible));
-      ctx.shadowColor = 'rgba(0,0,0,0.70)';
+      const curIdx = 3; // current line is always slot 3 (center of 7)
+      const startLine = Math.max(0, Math.min(
+        Math.round(progress * totalLines) - curIdx,
+        totalLines - maxVisible
+      ));
+      const centerY = Math.round(y + h / 2) + 4; // vertical center of frame
+      const lineH = 20;
+      ctx.shadowColor = 'rgba(0,0,0,0.80)';
       for (let i = 0; i < maxVisible && (startLine + i) < totalLines; i++) {
-        const isCurrent = i === 2 || i === 3;
-        const alpha = isCurrent ? 0.95 : (i < 1 || i > 5) ? 0.55 : 0.78;
-        ctx.shadowBlur = isCurrent ? 5 : 0;
-        ctx.font = isCurrent ? '12px "Source Sans 3"' : '11px "Source Sans 3"';
-        ctx.fillStyle = `rgba(215,165,75,${alpha})`;
-        ctx.fillText(clip(lyricsState.lines[startLine + i], w - pad * 2), x + pad, Math.round(y + 38 + i * 14));
+        const dist = Math.abs(i - curIdx);
+        const isCurrent = dist === 0;
+        const alpha = isCurrent ? 1.0 : dist === 1 ? 0.72 : dist === 2 ? 0.48 : 0.28;
+        const size  = isCurrent ? 14 : dist === 1 ? 12 : 11;
+        ctx.shadowBlur = isCurrent ? 10 : 0;
+        ctx.shadowColor = isCurrent ? 'rgba(255,200,80,0.60)' : 'rgba(0,0,0,0.80)';
+        ctx.font = isCurrent ? `bold ${size}px "Source Sans 3"` : `${size}px "Source Sans 3"`;
+        ctx.fillStyle = isCurrent ? 'rgba(255,220,100,1.0)' : `rgba(215,165,75,${alpha})`;
+        ctx.fillText(
+          clip(lyricsState.lines[startLine + i], w - pad * 2),
+          x + pad,
+          centerY + (i - curIdx) * lineH
+        );
       }
       ctx.shadowBlur = 0;
     }
