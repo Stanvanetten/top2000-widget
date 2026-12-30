@@ -324,7 +324,7 @@ function drawRight() {
 
   // Live commercial check (same thresholds as turntable)
   const elaLiveR = S.duration > 0 ? S.elapsed + (Date.now() - S.startMs) / 1000 : 0;
-  const isAd = !!S.isCommercial || (S.duration > 0 && elaLiveR > S.duration + 3);
+  const isAd = !!S.isCommercial || (S.duration > 0 && elaLiveR > S.duration + Math.max(3, lyricsOffset));
 
   // Album cover — during commercial show next song's cover
   const coverSrc = isAd ? (S.upcoming[0]?.cover || '') : (S.cover || '');
@@ -535,7 +535,7 @@ function drawTurntable(now) {
 
   // Live commercial check: also catch when song elapsed > duration (between API polls)
   const elaLive = S.duration > 0 ? S.elapsed + (Date.now() - S.startMs) / 1000 : 0;
-  const showCommercial = !!S.isCommercial || (S.duration > 0 && elaLive > S.duration + 3);
+  const showCommercial = !!S.isCommercial || (S.duration > 0 && elaLive > S.duration + Math.max(3, lyricsOffset));
 
   if (showCommercial) {
     ctx.shadowColor = 'rgba(242,165,30,0.4)';
