@@ -381,8 +381,8 @@ function drawRight() {
       const ela = S.duration > 0
         ? Math.min(S.duration, S.elapsed + (Date.now() - S.startMs) / 1000) : 0;
       const progress = S.duration > 0 ? Math.min(1, ela / S.duration) : 0;
-      const maxVisible = 7;
-      const curIdx = 3;
+      const maxVisible = 5;
+      const curIdx = 2;
       const startLine = Math.max(0, Math.min(
         Math.round(progress * totalLines) - curIdx,
         totalLines - maxVisible
@@ -500,7 +500,7 @@ function drawTurntable(now) {
   ctx.fillText(clip(S.title, metaW), metaX, y + 26);
 
   // Progress bar
-  const barY = y + 32, barH = 3, barW = metaW;
+  const barY = y + 30, barH = 2, barW = metaW;
   ctx.fillStyle = 'rgba(140,60,8,0.35)';
   ctx.fillRect(metaX, barY, barW, barH);
   const ela = S.duration > 0
@@ -518,7 +518,7 @@ function drawTurntable(now) {
     const rem = Math.max(0, S.duration - ela);
     ctx.font = '10px "Space Mono"';
     ctx.fillStyle = 'rgba(220,140,45,0.88)';
-    ctx.fillText(fmt(ela) + ' / ' + fmt(S.duration) + '   nog: ' + fmt(rem), metaX, y + 42);
+    ctx.fillText(fmt(ela) + ' / ' + fmt(S.duration) + '   nog: ' + fmt(rem), metaX, y + 40);
   }
 
   // Clock — always fully visible
@@ -808,6 +808,35 @@ const FACTS = {
   'Eminem & Dido':             '"Stan" is in het Engelse woordenboek opgenomen als werkwoord — voor een obsessieve fan van een artiest.',
   'Lola Young':                '"Messy" ging viraal via TikTok in 2024 en bezorgde haar een internationale platencontract.',
   'Teddy Swims':               '"Lose Control" bereikte #1 in meer dan 15 landen — zijn doorbraak na jaren muziek posten via YouTube.',
+
+  // ── Extra artiesten voor ranks ~200-410 (30 dec overdag) ──
+  'Tom Petty':                 '"Free Fallin\'" schreef hij in twintig minuten terwijl Jeff Lynne koffie stond te zetten in de studio.',
+  'The Doors':                 'Jim Morrison zong zijn teksten voor de eerste keer hardop in de studio — hij leerde ze nooit van tevoren.',
+  'Van Morrison':              '"Brown Eyed Girl" schreef hij als hommage aan een Jamaicaans meisje dat hij nooit terugzag.',
+  'Rod Stewart':               '"Maggie May" is gebaseerd op een echte ervaring: zijn eerste liefdesaffaire op een muziekfestival in 1961.',
+  'Roxette':                   'Per Gessle schreef "The Look" op de achterkant van een pakje sigaretten tijdens een vlucht naar Stockholm.',
+  'Carpenters':                'Karen Carpenter gold als een van de meest technisch perfecte drumsters van haar generatie — voor haar zangcarrière.',
+  'Van Halen':                 'Eddie Van Halen tapte zijn gitaar af met plakband zodat bandgenoten zijn gitaartechniek niet konden kopiëren.',
+  'Def Leppard':               '"Pour Some Sugar On Me" groeide pas uit tot een hit nadat stripteaseuses het massaal kozen als thuismuziek.',
+  'Smashing Pumpkins':         '"Bullet With Butterfly Wings" schreef Billy Corgan als catharsis na een heftige ruzie met zijn vader.',
+  'The Verve':                 '"Bitter Sweet Symphony" gebruikt een sample van de Rolling Stones — daarvoor moesten ze alle royalties afstaan.',
+  'Jamiroquai':                'Jay Kay kocht zijn eerste hoeden op markten — zijn futuristische koptooi werd zijn handelsmerk.',
+  'Chris de Burgh':            '"Lady in Red" schreef hij als hommage aan zijn vrouw op een avond dat ze hem letterlijk in het rood ontmoette.',
+  'Bonnie Tyler':              '"Total Eclipse of the Heart" schreef Jim Steinman oorspronkelijk als aria voor een Nosferatu-musical.',
+  'Paul Simon':                '"The Sound of Silence" schreef hij in het donker in zijn badkamer in Queens — de stilte hielp hem concentreren.',
+  'Tom Jones':                 'Sir Tom Jones heeft meer dan 100 miljoen platen verkocht en heeft zijn stem nooit echt getraind — puur gevoel.',
+  'Stef Bos':                  'De Nederlandse singer-songwriter woont al decennia in Spanje maar schreef zijn teksten altijd vanuit heimwee.',
+  'Frank Boeijen':             '"Kronenburg Park" is vernoemd naar een Nijmeegs park waar hij als jongeling veel zat te mijmeren.',
+  'Nick Cave':                 '"Into My Arms" schreef hij in een atheïstisch gebed voor zijn vriendin — zonder geloof in God, maar vol liefde.',
+  'Suede':                     '"Animal Nitrate" maakte Suede in 1993 de gezichten van de Britpop-beweging, nog voor Blur en Oasis.',
+  'Pulp':                      '"Common People" is geschreven na een gesprek met een rijke studente in Londen die armoede wilde imiteren.',
+  'The Stone Roses':           '"Love Spreads" heeft een gitaarriff dat John Squire in slechts vijf minuten schreef na een droom.',
+  'Jethro Tull':               'Fluitist Ian Anderson leerde zichzelf fluit spelen in één week — hij had nooit klassieke muziekopleiding.',
+  'Status Quo':                'De band heeft meer top-20 singles in de UK dan welke andere band ook — meer dan The Beatles.',
+  'Cream':                     '"Sunshine of Your Love" is gecreëerd nadat Jack Bruce in een nacht om drie uur wakker schrok met het riff in zijn hoofd.',
+  'The Pogues':                '"Fairytale of New York" werd in 1987 bijna niet uitgebracht — de platenmaatschappij dacht dat het te lang was.',
+  'Stevie Nicks':              '"Edge of Seventeen" is vernoemd naar een misverstand: Nicks dacht dat iemand "the age of seventeen" zei.',
+  'Joe Cocker':                '"With a Little Help from My Friends" zong hij zo heftig op Woodstock dat het optreden legendarisch werd.',
 };
 
 async function loadChart() {
