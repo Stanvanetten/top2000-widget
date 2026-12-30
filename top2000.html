@@ -357,6 +357,7 @@ function drawRight() {
 
   if (isAd) {
     // ── COMMERCIAL BREAK MODE ──
+    // Available: y+17 to y+h-88 (≈112px); keep everything above the separator
     ctx.font = '700 11px "Source Sans 3"';
     ctx.fillStyle = 'rgba(215,105,22,0.85)';
     ctx.letterSpacing = '2px';
@@ -371,29 +372,22 @@ function drawRight() {
       const next = S.upcoming[0];
       ctx.font = '700 10px "Space Mono"';
       ctx.fillStyle = 'rgba(230,130,30,0.90)';
-      tiltDraw('right', x + pad, y + 45, () => ctx.fillText('#' + next.rank, 0, 0));
+      tiltDraw('right', x + pad, y + 48, () => ctx.fillText('#' + next.rank, 0, 0));
       ctx.font = 'bold 20px "Playfair Display"';
       ctx.fillStyle = '#fce898';
       ctx.shadowColor = 'rgba(0,0,0,0.80)'; ctx.shadowBlur = 8;
-      tiltDraw('right', x + pad, y + 65, () => ctx.fillText(clip(next.artist, w - pad * 2), 0, 0));
+      tiltDraw('right', x + pad, y + 70, () => ctx.fillText(clip(next.artist, w - pad * 2), 0, 0));
       ctx.shadowBlur = 0;
       ctx.font = 'italic 12px "Source Sans 3"';
       ctx.fillStyle = 'rgba(248,195,88,0.80)';
-      tiltDraw('right', x + pad, y + 82, () => ctx.fillText(clip(next.title, w - pad * 2), 0, 0));
+      tiltDraw('right', x + pad, y + 88, () => ctx.fillText(clip(next.title, w - pad * 2), 0, 0));
 
-      // 2 more upcoming entries, smaller
-      for (let i = 1; i < Math.min(3, S.upcoming.length); i++) {
-        const s = S.upcoming[i];
-        const iy = y + 110 + (i - 1) * 30;
-        ctx.font = '600 9px "Space Mono"';
-        ctx.fillStyle = 'rgba(215,105,22,0.65)';
-        tiltDraw('right', x + pad, iy, () => ctx.fillText('#' + s.rank, 0, 0));
-        ctx.font = '600 11px "Source Sans 3"';
-        ctx.fillStyle = 'rgba(228,168,70,0.80)';
-        tiltDraw('right', x + pad, iy + 13, () => ctx.fillText(clip(s.artist, w - pad * 2), 0, 0));
-        ctx.font = 'italic 10px "Source Sans 3"';
-        ctx.fillStyle = 'rgba(195,130,55,0.65)';
-        tiltDraw('right', x + pad, iy + 24, () => ctx.fillText(clip(s.title, w - pad * 2), 0, 0));
+      // One compact "en daarna" hint, stays above separator (y+h-88 ≈ y+129)
+      if (S.upcoming.length > 1) {
+        const rest = S.upcoming.slice(1, 3).map(s => s.artist).join(', ');
+        ctx.font = '10px "Source Sans 3"';
+        ctx.fillStyle = 'rgba(195,130,55,0.55)';
+        tiltDraw('right', x + pad, y + 112, () => ctx.fillText('en daarna: ' + clip(rest, w - pad * 2 - 60), 0, 0));
       }
     }
 
