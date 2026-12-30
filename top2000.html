@@ -429,25 +429,24 @@ function drawRight() {
       const elaSync = Math.max(0, ela - lyricsOffset);
       const progress = S.duration > 0 ? Math.min(1, elaSync / S.duration) : 0;
       const maxVisible = 5;
-      const curIdx = 2;
+      const curIdx = 0;
       const startLine = Math.max(0, Math.min(
         Math.round(progress * totalLines) - curIdx,
         totalLines - maxVisible
       ));
       const availH  = contentBot - factsTop;
-      const lineH   = Math.min(16, Math.floor(availH / maxVisible));
-      const centerY = Math.round(factsTop + availH / 2);
+      const lineH   = Math.min(26, Math.floor(availH / maxVisible));
+      const topY    = Math.round(factsTop + lineH * 0.8);
       ctx.shadowColor = 'rgba(0,0,0,0.80)';
       for (let i = 0; i < maxVisible && (startLine + i) < totalLines; i++) {
-        const dist = Math.abs(i - curIdx);
-        const isCurrent = dist === 0;
-        const alpha = isCurrent ? 1.0 : dist === 1 ? 0.72 : dist === 2 ? 0.48 : 0.28;
-        const size  = isCurrent ? 14 : dist === 1 ? 12 : 11;
+        const isCurrent = i === 0;
+        const alpha = isCurrent ? 1.0 : i === 1 ? 0.72 : i === 2 ? 0.48 : 0.28;
+        const size  = isCurrent ? 14 : i === 1 ? 12 : 11;
         ctx.shadowBlur = isCurrent ? 10 : 0;
         ctx.shadowColor = isCurrent ? 'rgba(255,200,80,0.60)' : 'rgba(0,0,0,0.80)';
         ctx.font = isCurrent ? `bold ${size}px "Source Sans 3"` : `${size}px "Source Sans 3"`;
         ctx.fillStyle = isCurrent ? 'rgba(255,220,100,1.0)' : `rgba(215,165,75,${alpha})`;
-        const ly = centerY + (i - curIdx) * lineH;
+        const ly = topY + i * lineH;
         tiltDraw('right', x + pad, ly, () =>
           ctx.fillText(clip(lyricsState.lines[startLine + i], w - pad * 2), 0, 0)
         );
@@ -628,8 +627,8 @@ document.addEventListener('keydown', e => {
     else document.exitFullscreen();
   }
   if (viewMode === 'lyrics') {
-    if (e.key === 'ArrowRight') { lyricsOffset = Math.min(60, lyricsOffset + 2); e.preventDefault(); }
-    if (e.key === 'ArrowLeft')  { lyricsOffset = Math.max(-10, lyricsOffset - 2); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { lyricsOffset = Math.max(-10, lyricsOffset - 2); e.preventDefault(); }
+    if (e.key === 'ArrowLeft')  { lyricsOffset = Math.min(60, lyricsOffset + 2); e.preventDefault(); }
   }
 });
 
