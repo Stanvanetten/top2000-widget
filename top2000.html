@@ -627,7 +627,7 @@ document.addEventListener('keydown', e => {
     else document.exitFullscreen();
   }
   if (viewMode === 'lyrics') {
-    if (e.key === 'ArrowRight') { lyricsOffset = Math.max(-10, lyricsOffset - 2); e.preventDefault(); }
+    if (e.key === 'ArrowRight') { lyricsOffset = Math.max(-300, lyricsOffset - 2); e.preventDefault(); }
     if (e.key === 'ArrowLeft')  { lyricsOffset = Math.min(60, lyricsOffset + 2); e.preventDefault(); }
   }
 });
