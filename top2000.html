@@ -1,0 +1,898 @@
+<!DOCTYPE html>
+<html lang="nl">
+<head>
+<meta charset="UTF-8">
+<title>Top 2000 · NPO Radio 2</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Playfair+Display:wght@700&family=Source+Sans+3:ital,wght@0,400;0,600;1,400&family=Space+Mono&display=swap" rel="stylesheet">
+<style>
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { background:#040100; width:100%; height:100%; overflow:hidden; }
+#stage { position:absolute; }
+canvas {
+  display:block;
+  image-rendering: -webkit-optimize-contrast;
+  image-rendering: crisp-edges;
+}
+#listen-link {
+  position:absolute;
+  bottom:8px; right:12px;
+  font-family:'Space Mono',monospace;
+  font-size:10px;
+  color:rgba(215,140,40,0.72);
+  text-decoration:none;
+  letter-spacing:0.5px;
+  padding:3px 7px;
+  border:1px solid rgba(180,90,20,0.30);
+  border-radius:3px;
+  background:rgba(10,4,0,0.55);
+  transition:color 0.2s, border-color 0.2s;
+  z-index:10;
+  pointer-events:auto;
+}
+#listen-link:hover { color:rgba(248,185,60,0.95); border-color:rgba(220,120,30,0.65); }
+</style>
+</head>
+<body>
+<div id="stage">
+<canvas id="c"></canvas>
+<a id="listen-link" href="https://nporadio2.nl/live" target="_blank" title="Luister mee via NPO Radio 2">▶ nporadio2.nl/live</a>
+</div>
+<script>
+// ── Zone definitions: 4 corner points measured in zone-editor ──
+const Z = {
+  left:  { tl:{x:248,y:58},  tr:{x:498,y:71},  br:{x:497,y:286}, bl:{x:245,y:286} },
+  right: { tl:{x:819,y:70},  tr:{x:1127,y:55}, br:{x:1129,y:287},bl:{x:823,y:287} },
+  tbl:   { tl:{x:370,y:585}, tr:{x:949,y:588},  br:{x:947,y:629}, bl:{x:370,y:627} },
+};
+
+// Bounding box of a quad zone (smallest enclosing rect)
+function bb(key) {
+  const {tl,tr,br,bl} = Z[key];
+  const xs=[tl.x,tr.x,br.x,bl.x], ys=[tl.y,tr.y,br.y,bl.y];
+  const x=Math.min(...xs), y=Math.min(...ys);
+  return {x, y, w:Math.max(...xs)-x, h:Math.max(...ys)-y};
+}
+// Content bounds anchored to LEFT edge corners (avoids clipping text near skewed top)
+function zb(key) {
+  const {tl, bl} = Z[key];
+  const {w} = bb(key);
+  return { x:tl.x, y:tl.y, w, h:bl.y - tl.y };
+}
+// Clip context to quad polygon
+function polyClip(key) {
+  const {tl,tr,br,bl} = Z[key];
+  ctx.beginPath();
+  ctx.moveTo(tl.x,tl.y); ctx.lineTo(tr.x,tr.y);
+  ctx.lineTo(br.x,br.y); ctx.lineTo(bl.x,bl.y);
+  ctx.closePath(); ctx.clip();
+}
+
+const stage  = document.getElementById('stage');
+const canvas = document.getElementById('c');
+const ctx    = canvas.getContext('2d');
+
+// ── Room background ──
+const roomImg = new Image();
+roomImg.src = 'room-generated.webp';
+
+// ── Image cache ──
+const imgCache = {};
+function getImg(url) {
+  if (!url) return null;
+  if (!imgCache[url]) {
+    const im = new Image();
+    im.src = url;
+    imgCache[url] = im;
+  }
+  return imgCache[url];
+}
+function ready(im) { return im && im.complete && im.naturalWidth > 0; }
+
+// ── App state ──
+let S = {
+  rank:0, artist:'', title:'', cover:'',
+  prevRank:0, prevArtist:'', prevTitle:'',
+  upcoming: [],
+  elapsed:0, duration:0, startMs:0,
+  fact:'', factList:[]
+};
+
+// ── View state ──
+let viewMode = 'facts'; // 'facts' | 'lyrics'
+let lyricsState = { lines: [], artist: '', loading: false, error: false };
+
+// ── Helpers ──
+function fmt(s) {
+  s = Math.max(0, Math.round(s));
+  return Math.floor(s/60) + ':' + String(s%60).padStart(2,'0');
+}
+function clip(text, maxW) {
+  if (!text) return '';
+  if (ctx.measureText(text).width <= maxW) return text;
+  while (text.length > 1 && ctx.measureText(text + '…').width > maxW) text = text.slice(0,-1);
+  return text + '…';
+}
+function wrapLines(text, maxW, maxLines = 3) {
+  const words = text.split(' ');
+  const lines = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? cur + ' ' + w : w;
+    if (ctx.measureText(test).width > maxW && cur) {
+      lines.push(cur);
+      cur = w;
+      if (lines.length >= maxLines) break;
+    } else { cur = test; }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  return lines;
+}
+
+// ── Perspective-warp image into a quadrilateral zone ──
+function drawImagePerspective(img, zoneKey, alpha) {
+  const {tl, tr, br, bl} = Z[zoneKey];
+  const iw = img.naturalWidth, ih = img.naturalHeight;
+  if (!iw || !ih) return;
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
+  if (alpha !== undefined) ctx.globalAlpha = alpha;
+
+  // Triangle 1: image top-left half → tl, tr, bl
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(tl.x,tl.y); ctx.lineTo(tr.x,tr.y); ctx.lineTo(bl.x,bl.y);
+  ctx.closePath(); ctx.clip();
+  ctx.transform(
+    (tr.x-tl.x)/iw, (tr.y-tl.y)/iw,
+    (bl.x-tl.x)/ih, (bl.y-tl.y)/ih,
+    tl.x, tl.y
+  );
+  ctx.drawImage(img, 0, 0, iw, ih);
+  ctx.restore();
+
+  // Triangle 2: image bottom-right half → tr, br, bl
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(tr.x,tr.y); ctx.lineTo(br.x,br.y); ctx.lineTo(bl.x,bl.y);
+  ctx.closePath(); ctx.clip();
+  ctx.transform(
+    (br.x-bl.x)/iw, (br.y-bl.y)/iw,
+    (br.x-tr.x)/ih, (br.y-tr.y)/ih,
+    tr.x+bl.x-br.x, tr.y+bl.y-br.y
+  );
+  ctx.drawImage(img, 0, 0, iw, ih);
+  ctx.restore();
+
+  if (alpha !== undefined) ctx.globalAlpha = 1;
+}
+
+// ── Draw ──
+function draw() {
+  const now = new Date();
+  fitWindow(); // ensure transform is always current (canvas resize clears it)
+
+  // 1. Background
+  if (ready(roomImg)) {
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.filter = 'brightness(0.88) saturate(1.08)';
+    ctx.drawImage(roomImg, 0, 0, 1280, 720);
+    ctx.filter = 'none';
+  } else {
+    ctx.fillStyle = '#1a0800';
+    ctx.fillRect(0, 0, 1280, 720);
+  }
+
+  // 2. Vignette
+  const vig = ctx.createRadialGradient(640, 360, 300, 640, 360, 720);
+  vig.addColorStop(0, 'transparent');
+  vig.addColorStop(1, 'rgba(2,0,0,0.42)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, 1280, 720);
+
+  // 3. Zones
+  drawLeft();
+  drawRight();
+  drawTurntable(now);
+}
+
+function drawLeft() {
+  const { x, y, w, h } = zb('left');
+
+  ctx.save();
+  polyClip('left');
+
+  // Background gradient — full bounding-box so tilted top edge is covered
+  const lbb = bb('left');
+  const bgGrad = ctx.createLinearGradient(lbb.x, lbb.y, lbb.x, lbb.y + lbb.h);
+  bgGrad.addColorStop(0,   'rgba(6,2,0,0.72)');
+  bgGrad.addColorStop(0.4, 'rgba(6,2,0,0.52)');
+  bgGrad.addColorStop(1,   'rgba(6,2,0,0.82)');
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(lbb.x, lbb.y, lbb.w, lbb.h);
+
+  // "HIERNA" header
+  ctx.font = '700 11px "Source Sans 3"';
+  ctx.fillStyle = 'rgba(215,105,22,0.9)';
+  ctx.letterSpacing = '2.5px';
+  ctx.fillText('HIERNA', x + 12, y + 17);
+  ctx.letterSpacing = '0px';
+
+  // Top divider under header
+  ctx.strokeStyle = 'rgba(180,80,15,0.4)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x + 8, y + 20); ctx.lineTo(x + w - 8, y + 20); ctx.stroke();
+
+  if (!S.upcoming.length) {
+    ctx.font = '12px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(228,168,70,0.4)';
+    ctx.fillText('Laden…', x + 12, y + 44);
+    ctx.restore();
+    return;
+  }
+
+  const itemH = (h - 26) / S.upcoming.length;
+  S.upcoming.forEach((s, i) => {
+    const iy = y + 26 + i * itemH;
+    const thumbSize = Math.min(itemH - 8, 38);
+    const thumbX = x + 10;
+    const thumbY = iy + (itemH - thumbSize) / 2;
+
+    // Subtle row highlight on hover (alternating warm tint)
+    if (i % 2 === 0) {
+      ctx.fillStyle = 'rgba(255,120,20,0.04)';
+      ctx.fillRect(x + 4, iy, w - 8, itemH);
+    }
+
+    // Thumbnail with rounded feel via shadow
+    const thumb = s.cover ? getImg(s.cover) : null;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    if (ready(thumb)) {
+      ctx.shadowColor = 'rgba(0,0,0,0.6)';
+      ctx.shadowBlur = 4;
+      ctx.globalAlpha = 0.88;
+      ctx.drawImage(thumb, thumbX, thumbY, thumbSize, thumbSize);
+      ctx.globalAlpha = 1;
+      ctx.shadowBlur = 0;
+    } else {
+      ctx.fillStyle = 'rgba(80,35,5,0.55)';
+      ctx.fillRect(thumbX, thumbY, thumbSize, thumbSize);
+    }
+
+    const tx = x + 10 + thumbSize + 7;
+    const tw = w - thumbSize - 24;
+
+    // Rank badge
+    ctx.font = '700 10px "Space Mono"';
+    ctx.fillStyle = 'rgba(230,130,30,0.85)';
+    ctx.fillText('#' + s.rank, tx, Math.round(iy + 13));
+
+    // Artist
+    ctx.font = '600 13px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(248,195,88,0.95)';
+    ctx.shadowColor = 'rgba(0,0,0,0.55)';
+    ctx.shadowBlur = 3;
+    ctx.fillText(clip(s.artist, tw), tx, iy + 25);
+
+    // Title
+    ctx.font = 'italic 11px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(195,130,55,0.82)';
+    ctx.shadowBlur = 0;
+    ctx.fillText(clip(s.title, tw), tx, iy + 37);
+
+    // Divider line between items (except last)
+    if (i < S.upcoming.length - 1) {
+      ctx.strokeStyle = 'rgba(150,60,10,0.20)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(x + 8, iy + itemH);
+      ctx.lineTo(x + w - 8, iy + itemH);
+      ctx.stroke();
+    }
+  });
+
+  ctx.restore();
+}
+
+function drawRight() {
+  const { x, y, w, h } = zb('right');
+  const fade = getSongFade();
+
+  // Album cover — perspective-warped to match frame shape
+  const coverImg = S.cover ? getImg(S.cover) : null;
+  if (ready(coverImg)) {
+    ctx.save();
+    ctx.globalAlpha = fade;
+    drawImagePerspective(coverImg, 'right', 0.38);
+    ctx.restore();
+  }
+
+  ctx.save();
+  polyClip('right');
+  ctx.globalAlpha = fade;
+
+  // Dark gradient — fill full bounding-box so tilted top edge is covered
+  const rbb = bb('right');
+  const grad = ctx.createLinearGradient(rbb.x, rbb.y, rbb.x, rbb.y + rbb.h);
+  grad.addColorStop(0,    'rgba(3,1,0,0.55)');
+  grad.addColorStop(0.35, 'rgba(3,1,0,0.28)');
+  grad.addColorStop(0.65, 'rgba(3,1,0,0.68)');
+  grad.addColorStop(1,    'rgba(2,0,0,0.94)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(rbb.x, rbb.y, rbb.w, rbb.h);
+
+  const pad = 14;
+
+  if (viewMode === 'lyrics') {
+    // ── LYRICS MODE ──
+    ctx.font = '700 11px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(215,105,22,0.85)';
+    ctx.letterSpacing = '2px';
+    ctx.fillText('SONGTEKST', x + pad, y + 17);
+    ctx.letterSpacing = '0px';
+
+    // "[L] feiten" toggle hint (top-right)
+    ctx.textAlign = 'right';
+    ctx.font = '700 9px "Space Mono"';
+    ctx.fillStyle = 'rgba(215,105,22,0.60)';
+    ctx.fillText('[L] feiten', x + w - pad, y + 17);
+    ctx.textAlign = 'left';
+
+    // Divider under header
+    ctx.strokeStyle = 'rgba(160,80,12,0.35)';
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x + pad, y + 22); ctx.lineTo(x + w - pad, y + 22); ctx.stroke();
+
+    // Lyrics content
+    if (lyricsState.loading) {
+      ctx.font = 'italic 11px "Source Sans 3"';
+      ctx.fillStyle = 'rgba(215,165,75,0.5)';
+      ctx.fillText('Laden…', x + pad, y + 44);
+    } else if (lyricsState.error || !lyricsState.lines.length) {
+      ctx.font = 'italic 11px "Source Sans 3"';
+      ctx.fillStyle = 'rgba(215,165,75,0.5)';
+      ctx.fillText('Geen songtekst gevonden.', x + pad, y + 44);
+    } else {
+      const totalLines = lyricsState.lines.length;
+      const ela = S.duration > 0
+        ? Math.min(S.duration, S.elapsed + (Date.now() - S.startMs) / 1000)
+        : 0;
+      const progress = S.duration > 0 ? Math.min(1, ela / S.duration) : 0;
+      const maxVisible = 7;
+      const startLine = Math.floor(progress * Math.max(0, totalLines - maxVisible));
+      ctx.shadowColor = 'rgba(0,0,0,0.70)';
+      for (let i = 0; i < maxVisible && (startLine + i) < totalLines; i++) {
+        const isCurrent = i === 2 || i === 3;
+        const alpha = isCurrent ? 0.95 : (i < 1 || i > 5) ? 0.55 : 0.78;
+        ctx.shadowBlur = isCurrent ? 5 : 0;
+        ctx.font = isCurrent ? '12px "Source Sans 3"' : '11px "Source Sans 3"';
+        ctx.fillStyle = `rgba(215,165,75,${alpha})`;
+        ctx.fillText(clip(lyricsState.lines[startLine + i], w - pad * 2), x + pad, Math.round(y + 38 + i * 14));
+      }
+      ctx.shadowBlur = 0;
+    }
+
+  } else {
+    // ── FACTS MODE ──
+    ctx.font = '700 11px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(215,105,22,0.85)';
+    ctx.letterSpacing = '2px';
+    ctx.fillText('OVER DIT NUMMER', x + pad, y + 17);
+    ctx.letterSpacing = '0px';
+
+    // "[L]" lyrics hint (top-right)
+    ctx.textAlign = 'right';
+    ctx.font = '700 9px "Space Mono"';
+    ctx.fillStyle = 'rgba(215,105,22,0.35)';
+    ctx.fillText('[L] tekst', x + w - pad, y + 17);
+    ctx.textAlign = 'left';
+
+    // Previous track (top-right) — no rank, artist + title
+    if (S.prevArtist) {
+      ctx.textAlign = 'right';
+      ctx.font = '700 10px "Source Sans 3"';
+      ctx.fillStyle = 'rgba(215,105,22,0.75)';
+      ctx.letterSpacing = '1.5px';
+      ctx.fillText('VORIG', x + w - pad, y + 33);
+      ctx.letterSpacing = '0px';
+      ctx.font = '600 11px "Source Sans 3"';
+      ctx.fillStyle = 'rgba(228,168,70,0.88)';
+      ctx.fillText(clip(S.prevArtist, 130), x + w - pad, y + 47);
+      ctx.font = 'italic 11px "Source Sans 3"';
+      ctx.fillStyle = 'rgba(195,130,55,0.78)';
+      ctx.fillText(clip(S.prevTitle || '', 130), x + w - pad, y + 60);
+      ctx.textAlign = 'left';
+    }
+
+    // Fact text (up to 3 lines, rotating every 20s)
+    ctx.shadowColor = 'rgba(0,0,0,0.65)';
+    ctx.shadowBlur = 7;
+    ctx.font = 'italic 11px "Source Sans 3"';
+    ctx.fillStyle = 'rgba(215,165,75,0.90)';
+    const curFact = S.factList && S.factList.length > 1
+      ? S.factList[Math.floor((Date.now() - S.startMs) / 20000) % S.factList.length]
+      : (S.fact || '');
+    const lines = wrapLines(curFact, w - pad * 2, 3);
+    lines.forEach((l, i) => ctx.fillText(l, x + pad, y + h - 24 + i * 13));
+    ctx.shadowBlur = 0;
+  }
+
+  // ── Shared: separator + current song ──
+  ctx.strokeStyle = 'rgba(160,80,12,0.35)';
+  ctx.lineWidth = 1;
+  ctx.beginPath(); ctx.moveTo(x + pad, y + h - 88); ctx.lineTo(x + w - pad, y + h - 88); ctx.stroke();
+
+  ctx.shadowColor = 'rgba(0,0,0,0.85)';
+  ctx.shadowBlur = 10;
+  ctx.font = 'bold 22px "Playfair Display"';
+  ctx.fillStyle = '#fce898';
+  ctx.fillText(clip(S.artist || '—', w - pad * 2), x + pad, y + h - 60);
+
+  ctx.font = 'italic 13px "Source Sans 3"';
+  ctx.fillStyle = 'rgba(248,195,88,0.88)';
+  ctx.fillText(clip(S.title || '—', w - pad * 2), x + pad, y + h - 42);
+
+  ctx.shadowBlur = 0;
+  ctx.restore();
+}
+
+function drawTurntable(now) {
+  const { x, y, w, h } = zb('tbl');
+  ctx.save();
+  polyClip('tbl');
+  const pad = 16;
+  ctx.globalAlpha = getSongFade();
+
+  // Rank
+  ctx.shadowColor = 'rgba(242,165,30,0.5)';
+  ctx.shadowBlur = 18;
+  ctx.font = 'bold 28px "Playfair Display"';
+  ctx.fillStyle = '#f2b540';
+  ctx.fillText(S.rank ? '#' + S.rank : '#—', x + pad, y + h - 8);
+  ctx.shadowBlur = 0;
+
+  const metaX = x + 86;
+  const metaW = 300;
+
+  // Artist
+  ctx.font = 'bold 13px "Playfair Display"';
+  ctx.fillStyle = '#fce898';
+  ctx.fillText(clip(S.artist, metaW), metaX, y + 14);
+
+  // Title
+  ctx.font = 'italic 11px "Source Sans 3"';
+  ctx.fillStyle = 'rgba(248,195,88,0.80)';
+  ctx.fillText(clip(S.title, metaW), metaX, y + 26);
+
+  // Progress bar
+  const barY = y + 32, barH = 3, barW = metaW;
+  ctx.fillStyle = 'rgba(140,60,8,0.35)';
+  ctx.fillRect(metaX, barY, barW, barH);
+  const ela = S.duration > 0
+    ? Math.min(S.duration, S.elapsed + (Date.now() - S.startMs) / 1000)
+    : 0;
+  if (S.duration > 0) {
+    const pct = Math.min(1, ela / S.duration);
+    const pg = ctx.createLinearGradient(metaX, 0, metaX + barW, 0);
+    pg.addColorStop(0, '#c87010'); pg.addColorStop(1, '#f2a030');
+    ctx.fillStyle = pg;
+    ctx.fillRect(metaX, barY, barW * pct, barH);
+  }
+  // Time elapsed / duration / remaining
+  if (S.duration > 0) {
+    const rem = Math.max(0, S.duration - ela);
+    ctx.font = '10px "Space Mono"';
+    ctx.fillStyle = 'rgba(220,140,45,0.88)';
+    ctx.fillText(fmt(ela) + ' / ' + fmt(S.duration) + '   nog: ' + fmt(rem), metaX, y + 42);
+  }
+
+  // Clock — always fully visible
+  ctx.globalAlpha = 1;
+  const hh = String(now.getHours()).padStart(2,'0');
+  const mm = String(now.getMinutes()).padStart(2,'0');
+  const ss = String(now.getSeconds()).padStart(2,'0');
+  ctx.textAlign = 'right';
+  ctx.shadowColor = 'rgba(242,165,30,0.4)';
+  ctx.shadowBlur = 14;
+  ctx.font = '20px "Space Mono"';
+  ctx.fillStyle = 'rgba(242,181,64,0.92)';
+  ctx.fillText(hh + ':' + mm + ':' + ss, x + w - pad, y + 20);
+  ctx.shadowBlur = 0;
+
+  // Date
+  ctx.font = '10px "Source Sans 3"';
+  ctx.fillStyle = 'rgba(200,120,35,0.70)';
+  const days = ['zondag','maandag','dinsdag','woensdag','donderdag','vrijdag','zaterdag'];
+  const months = ['januari','februari','maart','april','mei','juni','juli','augustus','september','oktober','november','december'];
+  ctx.fillText(days[now.getDay()] + ' ' + now.getDate() + ' ' + months[now.getMonth()], x + w - pad, y + 36);
+  ctx.textAlign = 'left';
+  ctx.restore();
+}
+
+// ── Debug overlay (press D) | Lyrics toggle (press L) | Fullscreen (press F) ──
+let DEBUG = false;
+document.addEventListener('keydown', e => {
+  if (e.key === 'd' || e.key === 'D') DEBUG = !DEBUG;
+  if (e.key === 'l' || e.key === 'L') {
+    viewMode = viewMode === 'facts' ? 'lyrics' : 'facts';
+    if (viewMode === 'lyrics') tryFetchLyrics();
+  }
+  if (e.key === 'f' || e.key === 'F') {
+    if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
+    else document.exitFullscreen();
+  }
+});
+
+async function tryFetchLyrics() {
+  if (!S.artist || !S.title) return;
+  if (lyricsState.artist === S.artist && !lyricsState.error) return;
+  lyricsState.loading = true; lyricsState.error = false;
+  lyricsState.artist = S.artist; lyricsState.lines = [];
+  try {
+    const r = await fetch(
+      `https://api.lyrics.ovh/v1/${encodeURIComponent(S.artist)}/${encodeURIComponent(S.title)}`
+    );
+    if (!r.ok) throw new Error();
+    const d = await r.json();
+    lyricsState.lines = d.lyrics ? d.lyrics.split('\n').filter(l => l.trim()) : [];
+    if (!lyricsState.lines.length) lyricsState.error = true;
+  } catch(e) { lyricsState.error = true; }
+  lyricsState.loading = false;
+}
+function drawDebug() {
+  if (!DEBUG) return;
+  const colors = { left:'#4af', right:'#fa4', tbl:'#4f8' };
+  Object.keys(Z).forEach(k => {
+    const {tl,tr,br,bl} = Z[k];
+    const b = bb(k);
+    ctx.save();
+    ctx.strokeStyle = colors[k];
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6,3]);
+    ctx.beginPath();
+    ctx.moveTo(tl.x,tl.y); ctx.lineTo(tr.x,tr.y);
+    ctx.lineTo(br.x,br.y); ctx.lineTo(bl.x,bl.y);
+    ctx.closePath(); ctx.stroke();
+    ctx.fillStyle = colors[k];
+    ctx.font = 'bold 11px monospace';
+    ctx.fillText(`${k}`, b.x+4, b.y+14);
+    ctx.restore();
+  });
+}
+
+// ── Render loop ──
+function loop() { draw(); drawDebug(); requestAnimationFrame(loop); }
+
+// ── API ──
+const CHARTS = 'https://www.nporadio2.nl/api/charts/npo-radio-2-top-2000-van-2026-12-25';
+const TRACKS  = 'https://www.nporadio2.nl/api/tracks?channel=npo-radio-2&number=6&pageModel=gedraaid-page';
+let chart = [];
+
+function rnk(t)   { const m=(t||'').match(/^#(\d+):/); return m?+m[1]:null; }
+function strip(t) { return (t||'').replace(/^#\d+:\s*/,''); }
+
+const FACTS = {
+  'Queen':           'Staat al meer dan 25 jaar onafgebroken in de Top 2000.',
+  'The Beatles':     'Bezetten ooit de gehele top 5 tegelijk in de Amerikaanse charts.',
+  'Pink Floyd':      'The Dark Side of the Moon stond 937 weken in de Billboard 200.',
+  'Led Zeppelin':    'Heeft nooit officieel singles uitgebracht — alleen albums.',
+  'Eagles':          'Hotel California is meer dan 26 miljoen keer verkocht.',
+  'U2':              'Eerste band die alle grote Grammycategorieën in één jaar won.',
+  'ABBA':            'Weigerde 1 miljard dollar voor een reünie-tour in 2000.',
+  'Fleetwood Mac':   'Rumours bleef 31 jaar in de Britse albumlijst staan.',
+  'Genesis':         'Enige band waaruit 3 soloartiesten een #1 hit scoorden.',
+  'Rolling Stones':  'Tourden al meer dan 60 jaar — record in de popmuziek.',
+  'Europe':          'The Final Countdown is in één dag opgenomen in de studio.',
+  'Nirvana':         'Smells Like Teen Spirit vernieuwde de hele rockmuziek in 1991.',
+  'Michael Jackson': 'Thriller is het bestverkochte album aller tijden: 70 miljoen.',
+  'David Bowie':     'Veranderde elk jaar van muzikaal alter ego — Ziggy, Thin White Duke...',
+  'Dire Straits':    'Mark Knopfler speelt altijd zonder plectrum — alleen vingers.',
+  'Sade':            'Een van de meest gecoverde jazzstemmen ter wereld.',
+  'Tenacious D':     'Jack Black & Kyle Gass speelden jarenlang in kleine Sunset Strip-cafés.',
+  'Neil Young':      'Schreef "Heart of Gold" in minder dan 15 minuten, met gebroken arm.',
+  'Rowwen Hèze':     'De band is vernoemd naar een wijk in het Limburgse Horst.',
+  'Bruce Springsteen':'The Boss speelde ooit een show van ruim vier uur lang.',
+  'Prince':          'Schreef honderden nummers voor andere artiesten aan.',
+  'Coldplay':        'Yellow is geschreven na het staren naar een sterrenhemel in Cornwall.',
+  'Radiohead':       'Creep werd aanvankelijk door de band zelf verworpen als te simpel.',
+  'Oasis':           'Wonderwall is vernoemd naar een George Harrison-soloalbum uit 1968.',
+  'R.E.M.':          'Losing My Religion gaat niet over geloof maar over verliefdheid.',
+  'Santana':         'Carlos Santana oefende als kind door platen van BB King na te spelen.',
+  'Tracy Chapman':   'Fast Car schreef ze op 16-jarige leeftijd in een opvang in Boston.',
+  'Kate Bush':       'Wuthering Heights nam ze op één take op — ze hoefde het niet te herhalen.',
+  'Simply Red':      'Holding Back the Years schreef Mick Hucknall al op 17-jarige leeftijd.',
+  'Valensia':        'Gaia staat in de Top 2000 als eerbetoon — Valensia overleed in 2020 op 50-jarige leeftijd.',
+  'De Dijk':         'Huub van der Lubbe schreef "Mag Het Licht Uit" in één avond voor zijn vader.',
+  'Ozzy Osbourne':   'Crazy Train was het eerste solosucces na zijn ontslag bij Black Sabbath in 1979.',
+  'Derek':           'Layla is geschreven voor Pattie Boyd, die toen getrouwd was met George Harrison.',
+  'Linkin Park':     'In The End bereikte stond 16 weken in de Billboard Hot 100.',
+  'Metallica':       'The Black Album is meer dan 35 miljoen keer verkocht — hun bestverkochte.',
+  'Guns N\' Roses':  'November Rain is het langste nummer ooit in de Top 10 van de Billboard Hot 100.',
+  'AC/DC':           'Highway to Hell is geschreven op de tourneebus in drie kwartiertjes.',
+  'Bob Dylan':       'Dylan weigerde in 2016 zijn Nobelprijs voor literatuur persoonlijk op te halen.',
+  'Sting':           'Every Breath You Take staat op de compilatie "Songs Of The Century" als #25.',
+  'The Cure':        'Robert Smith van The Cure droeg nooit schoenen op het podium in de vroege jaren.',
+  'Depeche Mode':    'Violator is in meer dan 7 miljoen huishoudens te vinden wereldwijd.',
+  'Toto':            'Africa is in 2019 niet-stop afgespeeld in de Namibische Sahara woestijn.',
+  'Journey':         'Don\'t Stop Believin\' is het vaakst gedownloade nummer uit de pre-streamingera.',
+  'Bon Jovi':        'Livin\' on a Prayer is geschreven toen Bon Jovi bijna failliet was.',
+  'Foo Fighters':    'Dave Grohl nam het eerste Foo Fighters-album in zijn eentje op in een week.',
+  'Red Hot Chili Peppers': 'Under the Bridge schreef Anthony Kiedis op weg naar de studio.',
+  'Pearl Jam':       'Even Flow is live altijd anders — Eddie Vedder improviseert de helft.',
+  'Soundgarden':     'Black Hole Sun heeft een clip die in 1994 MTV-award voor Best Art Direction won.',
+  'Pixies':          'Nirvana noemde de Pixies als grootste inspiratiebron voor Smells Like Teen Spirit.',
+  'The Clash':       'London Calling is in 2004 door Rolling Stone gekozen als #8 aller tijden.',
+  'Patti Smith':     'Because the Night schreef Bruce Springsteen — Patti mocht het afmaken.',
+  'Blondie':         'Heart of Glass was eigenlijk bedoeld als discoplaatje — de band vond het genant.',
+  'Joy Division':    'Love Will Tear Us Apart is opgenomen drie maanden voor Ian Curtis\' overlijden.',
+  'New Order':       'Blue Monday is de bestverkochte 12-inch single aller tijden.',
+  'Daft Punk':       'Harder Better Faster Stronger draait op exact 123 BPM — precies op de grens.',
+  'Massive Attack':  'Teardrop verscheen in 1998 en heeft nooit de #1-positie gehaald — wél een klassieker.',
+  'Portishead':      'Dummy won in 1995 de Mercury Prize en bleef vijf jaar in de Britse charts.',
+  'Amy Winehouse':   'Back to Black is het bestverkochte Britse album van de 21e eeuw.',
+  'Adele':           'Someone Like You is live opgenomen zonder enige nabewerking in de studio.',
+  'Ed Sheeran':      'Shape of You is het vaakst gestreamde nummer van de jaren 2010.',
+  'John Lennon':     'Imagine is geschreven in 25 minuten op de vleugel in zijn slaapkamer.',
+
+  // ── Artiesten die spelen van 19:30 (29 dec) t/m 04:30 (30 dec) ──
+  '10cc':                      '"I\'m Not In Love" bevat geen echte instrumenten — alleen gelaagde menselijke stemmen.',
+  '2Pac':                      '"Changes" werd pas drie jaar na zijn dood gepubliceerd, in 1998.',
+  'Al Stewart':                '"Year Of The Cat" is geïnspireerd op Brits comedian Tony Hancock.',
+  'Alanis Morissette':         '"Ironic" bevat technisch weinig échte ironische situaties — eerder tragische coïncidenties.',
+  'Alice Cooper':              'Zijn echte naam is Vincent Furnier — de naam koos hij via een ouijabord-sessie.',
+  'Alice In Chains':           '"Would?" is een eerbetoon aan vriend Andrew Wood, die overleed vlak voor de opname.',
+  'André Hazes':               'De volkszanger uit de Jordaan brak door in 1980 en groeide uit tot een Hollands icoon.',
+  'Aretha Franklin':           'Was de eerste vrouw die in de Rock and Roll Hall of Fame werd opgenomen, in 1987.',
+  'Avicii':                    'Tim Bergling begon DJ\'en op zijn 16e vanuit zijn slaapkamer in Stockholm.',
+  'Bee Gees':                  'Barry, Robin en Maurice Gibb zijn geboren op het Eiland Man; ze groeiden op in Australië.',
+  'Billie Eilish':             'Schreef "Ocean Eyes" op 13-jarige leeftijd voor haar dansles — werd een wereldhit.',
+  'Blue Öyster Cult':          '"(Don\'t Fear) The Reaper" gebruikt cowbell zo prominent dat het een beroemde internet-meme werd.',
+  'BLØF':                      '"Bloed, Liefde, Onzekerheid, Fantasie" — dat is waarvoor de naam BLØF staat.',
+  'Bob Marley':                '"No Woman No Cry" speelde Marley voor zijn vrienden in Trenchtown, Jamaica.',
+  'Céline Dion':               'Stuurde op haar 12e zelfgeschreven nummers per post naar platenmaatschappijen.',
+  'Charles Aznavour':          'Bleef optreden tot zijn 94e jaar — zijn stem bleef tot op hoge leeftijd krachtig.',
+  'Chris Rea':                 'Schreef "Driving Home For Christmas" vastgelopen in een file op weg naar zijn familie.',
+  'Coolio':                    '"Gangsta\'s Paradise" bereikte #1 in meer dan tien landen, ook in Nederland.',
+  'Creedence':                 'CCR bracht in 1969 drie albums uit — een ongekend productieve periode in hun korte bestaan.',
+  'Crowded House':             '"Don\'t Dream It\'s Over" bereikte #2 in de VS — maar pas twee jaar na de release.',
+  'Cuby':                      'Harry Muskee van Cuby + Blizzards wordt de vader van de Nederlandse blues genoemd.',
+  'Doe Maar':                  'Stopte abrupt in 1984 op het hoogtepunt; keerde pas na 15 jaar terug voor Pinkpop.',
+  'Don Henley':                '"The Boys Of Summer" is zijn eerste solo-#1 na zijn vertrek bij de Eagles.',
+  'Don McLean':                '"American Pie" duurt ruim 8 minuten — daarmee het langste #1-hit in de Amerikaanse hitlijst.',
+  'Duran Duran':               'Werden in de jaren 80 beroemder door hun MTV-clips dan door hun muziek zelf.',
+  'Elton John':                'Sir Elton heeft meer dan 300 miljoen platen verkocht — de derde bestverkopende artiest ooit.',
+  'Elvis Costello':            '"She" schreef Charles Aznavour in 1974 — Costello\'s versie uit 1999 werd de beroemdste.',
+  'Eric Clapton':              'De bijnaam "Slowhand" ontstond doordat hij rustig een gebroken snaar verwisselde terwijl het publiek wachtte.',
+  'Eurythmics':                'Annie Lennox en Dave Stewart waren ooit verliefd; de Eurythmics overleefden hun breuk.',
+  'Eva Cassidy':               'Werd wereldberoemd ná haar dood op 33-jarige leeftijd aan melanoom in 1996.',
+  'Florence':                  'Florence Welch was straatartiest in Londen voordat ze haar eerste platencontract tekende.',
+  'Frankie Goes To Hollywood': '"Relax" werd verboden door BBC Radio 1 — daarna werd het de bestverkochte single van 1984.',
+  'George Michael':            'Schonk jarenlang anoniem royalties van zijn hits aan goede doelen.',
+  'Golden Earring':            'De Haagse rockband speelt al meer dan 60 jaar samen — een van de langst bestaande bands ter wereld.',
+  'Gorillaz':                  'Damon Albarn (Blur) bedacht de Gorillaz als de eerste virtuele band ter wereld.',
+  'Green Day':                 '"Good Riddance (Time Of Your Life)" schreef Billie Joe Armstrong als afscheid van een ex.',
+  'Guus Meeuwis':              'Speelde jarenlang uitverkochte concerten voor 70.000 man in het Goffertpark.',
+  'INXS':                      'Michael Hutchence gold als een van de meest charismatische frontmannen van de jaren 80.',
+  'Imagine Dragons':           'De bandnaam is een anagram, maar de leden hebben de oplossing nooit bekendgemaakt.',
+  'Iron Maiden':               '"Eddie" siert al meer dan 45 jaar hun albumcovers — een van de bekendste mascottes in rock.',
+  'Janis Joplin':              'Overleed twee weken na Jimi Hendrix — allebei 27 jaar oud, in 1970.',
+  'Jeff Buckley':              'Zijn cover van "Hallelujah" is het meest gecoverde lied ooit; hij overleed op zijn 30e.',
+  'John Denver':               '"Annie\'s Song" schreef hij in 10 minuten op een skilift als liefdeslied voor zijn vrouw.',
+  'Johnny Cash':               'Droeg bewust altijd zwart als stil protest voor armen, gevangenen en onderdrukten.',
+  'Joni Mitchell':             '"Both Sides Now" schreef ze op haar 23e in een vliegtuig na het lezen van Saul Bellow.',
+  'Korn':                      'Frontman Jonathan Davis draagt als eerbetoon aan zijn roots altijd een kilt op het podium.',
+  'Lewis Capaldi':             '"Someone You Loved" schreef hij na het overlijden van zijn grootmoeder.',
+  'London Grammar':            'Hannah Reid weigerde een solocontract om de band bij elkaar te houden.',
+  'Marco Borsato':             '"Rood" schreef hij in twintig minuten na een openhartig gesprek met zijn vader.',
+  'Meat Loaf':                 '"I\'d Do Anything For Love" duurt ruim 7 minuten maar stond toch 5 weken op #1 in Nederland.',
+  'Men At Work':               '"Down Under" staat vol Australische symbolen — de tekst noemt vegemite en kookaburras.',
+  'Moby':                      'Verkocht alle 18 nummers van "Play" aan adverteerders — een revolutionaire aanpak in 1999.',
+  'Mumford & Sons':            'De naam is de achternaam van bassist Ted Dwane — de anderen zijn geen Mumfords.',
+  'Muse':                      'Drummer Dominic Howard oefende als kind op kussens — zijn ouders hadden geen geld voor drums.',
+  'My Chemical Romance':       '"Welcome To The Black Parade" begint opvallend met een solo-piano, niet met gitaar.',
+  'Neil Diamond':              'Schreef "I\'m A Believer" voor The Monkees — zijn eigen versie werd minder beroemd.',
+  'Noah Kahan':                '"Stick Season" schreef hij terug in Vermont na terugkeer — over heimwee naar zijn roots.',
+  'Olivia Rodrigo':            '"Drivers License" brak in de eerste week alle bekende Spotify-streamingrecords.',
+  'Peter Gabriel':             'Verliet Genesis op het hoogtepunt — zijn solocarrière werd groter dan de band zelf.',
+  'Peter Schilling':           '"Major Tom" is een Duitstalig antwoord op David Bowie\'s "Space Oddity" uit 1969.',
+  'Phil Collins':              'Begon bij Genesis als drummer en zanger — hij speelde allebei tegelijk op het podium.',
+  'Racoon':                    'De Zeeuwse rockers vernoemden zich naar een zoogdier dat spullen steelt — bewust grappig.',
+  'Sam Fender':                '"Seventeen Going Under" schreef hij na terugkeer naar zijn thuisstad North Shields.',
+  'Seal':                      '"Kiss From A Rose" bereikte zijn piek pas nadat het op de Batman Forever-soundtrack verscheen.',
+  'Simple Minds':              '"Don\'t You (Forget About Me)" was aanvankelijk afgewezen door Simple Minds zelf.',
+  'Spandau Ballet':            '"Gold" was oorspronkelijk bedoeld als afsluiter van een concert, niet als plaat.',
+  'Stevie Wonder':             '"Superstition" schreef hij voor Jeff Beck — nam het zelf op en haalde er #1 mee.',
+  'Stromae':                   'Zijn naam is backslang voor "maestro" — zijn echte naam is Paul Van Haver.',
+  'Suzan & Freek':             'Suzan en Freek zijn niet alleen muzikale partners, maar ook een stel in het echte leven.',
+  'Talking Heads':             'Frontman David Byrne trad in 1984 aan in een pak dat vier keer zijn eigen maat was.',
+  'Tame Impala':               'Kevin Parker speelt alle instrumenten en zingt zelf op elk album — de enige vaste bandleider.',
+  'The Police':                '"Roxanne" werd door BBC Radio 1 aanvankelijk verboden — daarna werd het hun doorbraak.',
+  'The War On Drugs':          'Bandleider Adam Granduciel nam "Lost In The Dream" op in een zware depressieperiode.',
+  'The White Stripes':         'Jack en Meg White deden jarenlang alsof ze broer en zus waren — ze waren ex-geliefden.',
+  'Tina Turner':               'Begon haar solocarrière opnieuw op haar 44e — en werd groter dan ooit tevoren.',
+  'Ultravox':                  '"Vienna" bereikte nooit #1 in de UK, geblokkeerd door Joe Dolce\'s "Shaddap You Face".',
+  'Vangelis':                  '"Conquest Of Paradise" werd in meer dan 1000 Europese scholen in het muziekcurriculum opgenomen.',
+  'ZZ Top':                    'Frank Beard is de enige van de drie ZZ Top-leden die geen baard heeft — de grote ironie.',
+
+  // ── Artiesten die spelen van 07:30 (30 dec) t/m 04:30 (31 dec) ──
+  'Elvis Presley':             'The King verkocht meer dan een miljard platen — hij schreef zelf bijna geen enkel nummer.',
+  'Taylor Swift':              '"All Too Well" (10 minuten-versie) ging viraal tien jaar na de originele release, in 2021.',
+  'Jimi Hendrix':              'Speelde als kind een linkse gitaar omgedraaid — zijn vader wilde dat hij rechtshandig speelde.',
+  'The Beach Boys':            '"God Only Knows" noemde Paul McCartney persoonlijk het mooiste nummer dat ooit geschreven is.',
+  'The Who':                   '"Baba O\'Riley" is vernoemd naar filosoof Meher Baba én de minimalist-componist Terry Riley.',
+  'Frank Sinatra':             'Was in de jaren 40 de eerste popster met gilende tienermeisjes als fanbase — lang voor The Beatles.',
+  'Billy Joel':                '"Piano Man" is gebaseerd op zijn eigen ervaringen als barman-pianist in Los Angeles begin jaren 70.',
+  'Leonard Cohen':             'Schreef "Hallelujah" in 1984 — meer dan 300 artiesten coverden het, waaronder Jeff Buckley.',
+  'Deep Purple':               '"Smoke On The Water" heeft het meest gespeelde gitaarriff aller tijden — standaard in elke gitaarwinkel.',
+  'Simon & Garfunkel':         '"The Sound Of Silence" werd pas een hit nadat producent Tom Wilson stiekem een rockband eronder mikte.',
+  'Supertramp':                '"The Logical Song" schreef Roger Hodgson als trauma-verwerking over zijn kostschooljeugd in Engeland.',
+  'Scorpions':                 '"Wind Of Change" is geschreven na het bezoek aan het Wereldfestival in Moskou in 1989.',
+  'A-ha':                      '"Take On Me" won twee MTV Video Music Awards in 1986 dankzij de mix van animatie en live-actie.',
+  'Rammstein':                 'Zingt uitsluitend in het Duits — toch zijn ze internationaal doorgebroken zonder Engelstalige teksten.',
+  'Evanescence':               '"Bring Me To Life" begon als ballad — de producent voegde de zware gitaren van Paul McCoy toe.',
+  'Tears For Fears':           '"Everybody Wants To Rule The World" is gecreëerd tijdens de Falklandoorlog als commentaar op machtswellust.',
+  'The Smiths':                'Morrissey en Johnny Marr schreven nummers nooit samen in dezelfde kamer — ze stuurden cassettes op.',
+  'Wham!':                     '"Last Christmas" is de vaakst gedraaide kerstsingle die nooit #1 heeft bereikt in het Verenigd Koninkrijk.',
+  'Lou Reed':                  '"Perfect Day" schreef hij voor zijn vrouw Laurie Anderson — gebruikt als anthem tegen drugs in een BBC-campagne.',
+  'KISS':                      '"I Was Made For Lovin\' You" was door de andere bandleden gezien als te disco — ze vonden het té commercieel.',
+  'Lady Gaga':                 '"Bad Romance" speelde ze volledig live op de Grammy\'s 2010 — inclusief het pianospel.',
+  'Earth, Wind & Fire':        'Niemand weet waarom het precies 21 september is in "September" — tekstschrijver zei "het klonk goed".',
+  'Lynyrd Skynyrd':            '"Free Bird" begon als een rustig liedje; de tien minuten gitaarsolo aan het einde was een latere toevoeging.',
+  'The Moody Blues':           '"Nights In White Satin" schreef gitarist Justin Hayward op 19-jarige leeftijd in één nacht.',
+  'Marillion':                 '"Kayleigh" is een liefdesbrief van frontman Fish aan zijn ex-vriendin — haar echte naam is Kayleigh Ferguson.',
+  'Foreigner':                 '"I Want To Know What Love Is" liet Mick Jones een gospelkoor spelen — zijn bandmaten wilden het niet.',
+  'Arctic Monkeys':            '"I Bet You Look Good On The Dancefloor" bereikte #1 puur via demo-downloads op internet — zonder radiopromo.',
+  'Eminem':                    '"Stan" is in het Engelse woordenboek opgenomen als werkwoord — voor een obsessieve fan van een artiest.',
+  'Nena':                      '"99 Luftballons" was een Duits protestlied tegen de wapenwedloop — de Engelstalige versie werd wereldwijd een hit.',
+  'Queens Of The Stone Age':   '"No One Knows" werd opgenomen met Dave Grohl als drummer — net voor hij fulltime Foo Fighters deed.',
+  'Volbeat':                   'De Deense band combineert thrash metal met rockabilly — geïnspireerd op Johnny Cash én Metallica.',
+  'Chris Isaak':               '"Wicked Game" werd pas een hit nadat David Lynch het gebruikte in zijn film Wild at Heart — jaren na de release.',
+  'Donna Summer':              'Giorgio Moroder\'s productie van "I Feel Love" in 1977 legde de basis voor alle elektronische dansmuziek.',
+  'Snow Patrol':               '"Run" groeide pas echt uit tot een hit nadat het werd gebruikt in de Amerikaanse serie Grey\'s Anatomy.',
+  'Heart':                     'De zussen Ann en Nancy Wilson stonden als een van de eerste vrouwenduos centraal in de harde rock.',
+  'Jefferson Airplane':        '"White Rabbit" combineert Alice in Wonderland met een psychedelische boodschap — perfect passend bij de zomer van 1967.',
+  'Nothing But Thieves':       'De Britse band gebruikt complexe harmonieën die meer neigen naar klassieken dan naar typische rock.',
+  'Falco':                     '"Rock Me Amadeus" maakte de Oostenrijker Falco in 1986 de eerste Duitstalige artiest met een #1 in de VS.',
+  'Gary Moore':                '"Still Got The Blues" maakte Gary Moore — ex-gitarist van Thin Lizzy — alsnog solo een blueslegende.',
+  'Elbow':                     '"One Day Like This" groeide uit tot het Britse sportanthem — klinkt bij elke grote nationale overwinning.',
+  'Hozier':                    '"Take Me To Church" schreef Andrew Hozier-Byrne als protest tegen de houding van de kerk over seksualiteit.',
+  'Bill Withers':              'Was tot zijn 32e fabrieksarbeider bij Boeing voordat hij doorbrak met "Ain\'t No Sunshine" in 1971.',
+  'Dolly Parton':              'Weigerde de Presidentiële Medal of Freedom twee keer — ze vond zichzelf het niet waard.',
+  'Bryan Adams':               '"Summer Of \'69" gaat niet over het jaar — hij was 10 in 1969. Het gaat over zomeravonturen en een relatie.',
+  'Boudewijn de Groot':        'Schreef "Welterusten Mijnheer De President" in 1966 als protest tegen het Amerikaanse Vietnam-beleid.',
+  'Normaal':                   'Zong als eerste band consequent in het Achterhoeks dialect — daarmee pionierswerk voor Nederlandse dialectrock.',
+  'Rob de Nijs':               'Was drummer bij The Cats voordat hij doorbreek als soloartiest met "Banger Hart" in de jaren 60.',
+  'Anouk':                     '"Nobody\'s Wife" was haar debuutsingle in 1997 — in één keer raak, meteen een internationale hit.',
+  'Herman Brood':              'Speelde op zijn 15e mee in de Groningse jazzscene — de bohemien van de Nederlandse rock.',
+  'Acda en De Munnik':         'Thomas Acda en Paul de Munnik ontmoetten elkaar als acteur en muzikant op een theaterschool.',
+  'Ramses Shaffy':             '"Zing, Vecht, Huil, Bid, Lach, Werk En Bewonder" schreef hij als zijn eigen levensmanifest in 1968.',
+  'Kensington':                'De Utrechtse band speelde meer dan tien jaar in clubs voordat "Uncharted" hen nationaal beroemd maakte.',
+  'Ilse DeLange':              'Vertegenwoordigde Nederland op het Eurovision Songfestival 2014 als The Common Linnets met "Calm After The Storm".',
+  'Within Temptation':         '"Ice Queen" was de eerste grote doorbraak voor de Gorinchemse symfonische metalband, eind jaren 90.',
+  'The Weeknd':                '"Blinding Lights" staat in het Guinness World Records als het nummer dat het langst in de Billboard Hot 100 stond.',
+  'Eminem & Dido':             '"Stan" is in het Engelse woordenboek opgenomen als werkwoord — voor een obsessieve fan van een artiest.',
+  'Lola Young':                '"Messy" ging viraal via TikTok in 2024 en bezorgde haar een internationale platencontract.',
+  'Teddy Swims':               '"Lose Control" bereikte #1 in meer dan 15 landen — zijn doorbraak na jaren muziek posten via YouTube.',
+};
+
+async function loadChart() {
+  try {
+    const r = await fetch(CHARTS);
+    const d = await r.json();
+    chart = (d.positions||[]).map(p=>({
+      rank:  p.position?.current,
+      artist:p.track?.artist  ||'',
+      title: p.track?.title   ||'',
+      cover: p.track?.coverUrl||'',
+    }));
+  } catch(e) {}
+}
+
+async function fetchTracks() {
+  try {
+    const r = await fetch(TRACKS);
+    const d = await r.json();
+    const tracks = d.data||[];
+    if (!tracks.length) return;
+
+    const cur = tracks[0];
+    const rank   = rnk(cur.title);
+    const artist = cur.artist||'';
+    const title  = strip(cur.title);
+    const cover  = cur.image_url_400x400||cur.image_url_200x200||'';
+
+    // Upcoming
+    let upcoming = [];
+    if (rank && chart.length) {
+      const idx = chart.findIndex(s=>s.rank===rank);
+      if (idx > 0) upcoming = chart.slice(Math.max(0,idx-5),idx).reverse();
+    }
+
+    // Previous
+    const prev = tracks[1]||null;
+
+    // Fact — pick list for this artist; actual display cycles in draw()
+    const entry = Object.entries(FACTS).find(([k])=>artist.includes(k));
+    const factList = entry
+      ? (Array.isArray(entry[1]) ? entry[1] : [entry[1]])
+      : [`${artist} staat al jaren trouw in de Top 2000 van NPO Radio 2.`];
+    const fact = factList[0]; // initial; draw() rotates via S.factList
+
+    // Progress
+    let elapsed=0, duration=0;
+    if (cur.startdatetime && cur.enddatetime) {
+      const st = new Date(cur.startdatetime).getTime();
+      const en = new Date(cur.enddatetime).getTime();
+      duration = (en-st)/1000;
+      elapsed  = Math.max(0,(Date.now()-st)/1000);
+    }
+
+    // Trigger fade-in when a new song starts
+    if (rank && rank !== S.rank) {
+      songFadeAlpha = 0;
+      songFadeStart = Date.now();
+    }
+
+    S = {
+      rank, artist, title, cover,
+      prevRank:  prev ? rnk(prev.title)||0 : 0,
+      prevArtist:prev ? (prev.artist||'')  : '',
+      prevTitle: prev ? strip(prev.title)  : '',
+      upcoming, elapsed, duration, startMs: Date.now(), fact, factList,
+    };
+
+    // Preload images
+    if (cover) getImg(cover);
+    upcoming.forEach(s=>s.cover&&getImg(s.cover));
+  } catch(e) { console.error(e); }
+}
+
+// ── Fade state for song changes ──
+let songFadeAlpha = 1;
+let songFadeStart = 0;
+const SONG_FADE_MS = 700;
+function getSongFade() {
+  if (songFadeAlpha >= 1) return 1;
+  songFadeAlpha = Math.min(1, (Date.now() - songFadeStart) / SONG_FADE_MS);
+  return songFadeAlpha;
+}
+
+// ── Responsive canvas: renders at exact display pixels (no CSS blur) ──
+function fitWindow() {
+  const sw = window.innerWidth, sh = window.innerHeight;
+  const scale = Math.min(sw / 1280, sh / 720);
+  const dpr   = window.devicePixelRatio || 1;
+  const cssW  = Math.round(1280 * scale);
+  const cssH  = Math.round(720  * scale);
+
+  stage.style.left   = Math.max(0, (sw - cssW) / 2) + 'px';
+  stage.style.top    = Math.max(0, (sh - cssH) / 2) + 'px';
+  stage.style.width  = cssW + 'px';
+  stage.style.height = cssH + 'px';
+
+  if (canvas.width !== cssW * dpr || canvas.height !== cssH * dpr) {
+    canvas.width  = cssW * dpr;
+    canvas.height = cssH * dpr;
+    canvas.style.width  = cssW + 'px';
+    canvas.style.height = cssH + 'px';
+  }
+  ctx.setTransform(scale * dpr, 0, 0, scale * dpr, 0, 0);
+}
+window.addEventListener('resize', fitWindow);
+document.addEventListener('fullscreenchange', fitWindow);
+fitWindow();
+
+(async () => {
+  await document.fonts.ready;
+  await loadChart();
+  await fetchTracks();
+  roomImg.onload = () => {};
+  loop();
+  setInterval(fetchTracks, 30000);
+})();
+</script>
+</body>
+</html>
