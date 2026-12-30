@@ -68,21 +68,26 @@ function polyClip(key) {
   ctx.lineTo(br.x,br.y); ctx.lineTo(bl.x,bl.y);
   ctx.closePath(); ctx.clip();
 }
-// Tilt angle of a zone's top edge (tl→tr)
-function zoneAngle(key) {
-  const {tl, tr} = Z[key];
-  return Math.atan2(tr.y - tl.y, tr.x - tl.x);
+// Perspective angle at py: interpolates linearly from top-edge angle to bottom-edge angle
+function zoneAngleAt(key, py) {
+  const {tl, tr, br, bl} = Z[key];
+  const topAngle = Math.atan2(tr.y - tl.y, tr.x - tl.x);
+  const botAngle = Math.atan2(br.y - bl.y, br.x - bl.x);
+  const t = Math.max(0, Math.min(1, (py - tl.y) / (bl.y - tl.y)));
+  return topAngle + (botAngle - topAngle) * t;
 }
-// Execute fn() with canvas rotated by angle around (px, py)
-function tiltDraw(angle, px, py, fn) {
+// Execute fn() with canvas rotated by the zone's perspective angle at py
+function tiltDraw(key, px, py, fn) {
+  const angle = zoneAngleAt(key, py);
   ctx.save();
   ctx.translate(px, py);
   ctx.rotate(angle);
   fn();
   ctx.restore();
 }
-// Draw a "horizontal" line of given length, tilted by angle, starting at (x1, y1)
-function tiltLine(angle, x1, y1, len) {
+// Draw a "horizontal" line tilted by zone's perspective angle at y1
+function tiltLine(key, x1, y1, len) {
+  const angle = zoneAngleAt(key, y1);
   ctx.save();
   ctx.translate(x1, y1);
   ctx.rotate(angle);
@@ -224,7 +229,6 @@ function draw() {
 
 function drawLeft() {
   const { x, y, w, h } = zb('left');
-  const angle = zoneAngle('left');
 
   ctx.save();
   polyClip('left');
@@ -238,22 +242,22 @@ function drawLeft() {
   ctx.fillStyle = bgGrad;
   ctx.fillRect(lbb.x, lbb.y, lbb.w, lbb.h);
 
-  // "HIERNA" header — tilted
+  // "HIERNA" header — perspective-tilted
   ctx.font = '700 11px "Source Sans 3"';
   ctx.fillStyle = 'rgba(215,105,22,0.9)';
   ctx.letterSpacing = '2.5px';
-  tiltDraw(angle, x + 12, y + 17, () => ctx.fillText('HIERNA', 0, 0));
+  tiltDraw('left', x + 12, y + 17, () => ctx.fillText('HIERNA', 0, 0));
   ctx.letterSpacing = '0px';
 
-  // Top divider — tilted
+  // Top divider — perspective-tilted
   ctx.strokeStyle = 'rgba(180,80,15,0.4)';
   ctx.lineWidth = 1;
-  tiltLine(angle, x + 8, y + 20, w - 16);
+  tiltLine('left', x + 8, y + 20, w - 16);
 
   if (!S.upcoming.length) {
     ctx.font = '12px "Source Sans 3"';
     ctx.fillStyle = 'rgba(228,168,70,0.4)';
-    tiltDraw(angle, x + 12, y + 44, () => ctx.fillText('Laden…', 0, 0));
+    tiltDraw('left', x + 12, y + 44, () => ctx.fillText('Laden…', 0, 0));
     ctx.restore();
     return;
   }
@@ -265,13 +269,11 @@ function drawLeft() {
     const thumbX = x + 10;
     const thumbY = iy + (itemH - thumbSize) / 2;
 
-    // Row highlight (no tilt — background fill)
     if (i % 2 === 0) {
       ctx.fillStyle = 'rgba(255,120,20,0.04)';
       ctx.fillRect(x + 4, iy, w - 8, itemH);
     }
 
-    // Thumbnail (no tilt — square images look odd when rotated)
     const thumb = s.cover ? getImg(s.cover) : null;
     ctx.imageSmoothingEnabled = true;
     ctx.imageSmoothingQuality = 'high';
@@ -290,29 +292,25 @@ function drawLeft() {
     const tx = x + 10 + thumbSize + 7;
     const tw = w - thumbSize - 24;
 
-    // Rank badge — tilted
     ctx.font = '700 10px "Space Mono"';
     ctx.fillStyle = 'rgba(230,130,30,0.85)';
-    tiltDraw(angle, tx, Math.round(iy + 13), () => ctx.fillText('#' + s.rank, 0, 0));
+    tiltDraw('left', tx, Math.round(iy + 13), () => ctx.fillText('#' + s.rank, 0, 0));
 
-    // Artist — tilted
     ctx.font = '600 13px "Source Sans 3"';
     ctx.fillStyle = 'rgba(248,195,88,0.95)';
     ctx.shadowColor = 'rgba(0,0,0,0.55)';
     ctx.shadowBlur = 3;
-    tiltDraw(angle, tx, iy + 25, () => ctx.fillText(clip(s.artist, tw), 0, 0));
+    tiltDraw('left', tx, iy + 25, () => ctx.fillText(clip(s.artist, tw), 0, 0));
 
-    // Title — tilted
     ctx.font = 'italic 11px "Source Sans 3"';
     ctx.fillStyle = 'rgba(195,130,55,0.82)';
     ctx.shadowBlur = 0;
-    tiltDraw(angle, tx, iy + 37, () => ctx.fillText(clip(s.title, tw), 0, 0));
+    tiltDraw('left', tx, iy + 37, () => ctx.fillText(clip(s.title, tw), 0, 0));
 
-    // Divider between items — tilted
     if (i < S.upcoming.length - 1) {
       ctx.strokeStyle = 'rgba(150,60,10,0.20)';
       ctx.lineWidth = 1;
-      tiltLine(angle, x + 8, iy + itemH, w - 16);
+      tiltLine('left', x + 8, iy + itemH, w - 16);
     }
   });
 
@@ -322,7 +320,6 @@ function drawLeft() {
 function drawRight() {
   const { x, y, w, h } = zb('right');
   const fade = getSongFade();
-  const angle = zoneAngle('right');
 
   // Album cover — perspective-warped
   const coverImg = S.cover ? getImg(S.cover) : null;
@@ -348,36 +345,37 @@ function drawRight() {
   ctx.fillRect(rbb.x, rbb.y, rbb.w, rbb.h);
 
   const pad = 14;
-  // Lyrics/facts content area: between header divider and the separator above artist/title
-  const contentTop = y + 28;
-  const contentBot = y + h - 92; // leaves room for separator + artist + title
+  // Fact/lyrics content area ends above the separator + artist/title block
+  const contentBot = y + h - 92;
+  // Facts start below the VORIG section to avoid overlap
+  const factsTop = y + 72;
 
   if (viewMode === 'lyrics') {
     // ── LYRICS MODE ──
     ctx.font = '700 11px "Source Sans 3"';
     ctx.fillStyle = 'rgba(215,105,22,0.85)';
     ctx.letterSpacing = '2px';
-    tiltDraw(angle, x + pad, y + 17, () => ctx.fillText('SONGTEKST', 0, 0));
+    tiltDraw('right', x + pad, y + 17, () => ctx.fillText('SONGTEKST', 0, 0));
     ctx.letterSpacing = '0px';
 
     ctx.textAlign = 'right';
     ctx.font = '700 9px "Space Mono"';
     ctx.fillStyle = 'rgba(215,105,22,0.60)';
-    tiltDraw(angle, x + w - pad, y + 17, () => ctx.fillText('[L] feiten', 0, 0));
+    tiltDraw('right', x + w - pad, y + 17, () => ctx.fillText('[L] feiten', 0, 0));
     ctx.textAlign = 'left';
 
     ctx.strokeStyle = 'rgba(160,80,12,0.35)';
     ctx.lineWidth = 1;
-    tiltLine(angle, x + pad, y + 22, w - pad * 2);
+    tiltLine('right', x + pad, y + 22, w - pad * 2);
 
     if (lyricsState.loading) {
       ctx.font = 'italic 11px "Source Sans 3"';
       ctx.fillStyle = 'rgba(215,165,75,0.5)';
-      tiltDraw(angle, x + pad, y + 44, () => ctx.fillText('Laden…', 0, 0));
+      tiltDraw('right', x + pad, y + 44, () => ctx.fillText('Laden…', 0, 0));
     } else if (lyricsState.error || !lyricsState.lines.length) {
       ctx.font = 'italic 11px "Source Sans 3"';
       ctx.fillStyle = 'rgba(215,165,75,0.5)';
-      tiltDraw(angle, x + pad, y + 44, () => ctx.fillText('Geen songtekst gevonden.', 0, 0));
+      tiltDraw('right', x + pad, y + 44, () => ctx.fillText('Geen songtekst gevonden.', 0, 0));
     } else {
       const totalLines = lyricsState.lines.length;
       const ela = S.duration > 0
@@ -389,10 +387,9 @@ function drawRight() {
         Math.round(progress * totalLines) - curIdx,
         totalLines - maxVisible
       ));
-      // Center the current line within the available content area
-      const availH  = contentBot - contentTop;
+      const availH  = contentBot - factsTop;
       const lineH   = Math.min(16, Math.floor(availH / maxVisible));
-      const centerY = Math.round(contentTop + availH / 2);
+      const centerY = Math.round(factsTop + availH / 2);
       ctx.shadowColor = 'rgba(0,0,0,0.80)';
       for (let i = 0; i < maxVisible && (startLine + i) < totalLines; i++) {
         const dist = Math.abs(i - curIdx);
@@ -404,7 +401,7 @@ function drawRight() {
         ctx.font = isCurrent ? `bold ${size}px "Source Sans 3"` : `${size}px "Source Sans 3"`;
         ctx.fillStyle = isCurrent ? 'rgba(255,220,100,1.0)' : `rgba(215,165,75,${alpha})`;
         const ly = centerY + (i - curIdx) * lineH;
-        tiltDraw(angle, x + pad, ly, () =>
+        tiltDraw('right', x + pad, ly, () =>
           ctx.fillText(clip(lyricsState.lines[startLine + i], w - pad * 2), 0, 0)
         );
       }
@@ -416,13 +413,13 @@ function drawRight() {
     ctx.font = '700 11px "Source Sans 3"';
     ctx.fillStyle = 'rgba(215,105,22,0.85)';
     ctx.letterSpacing = '2px';
-    tiltDraw(angle, x + pad, y + 17, () => ctx.fillText('OVER DIT NUMMER', 0, 0));
+    tiltDraw('right', x + pad, y + 17, () => ctx.fillText('OVER DIT NUMMER', 0, 0));
     ctx.letterSpacing = '0px';
 
     ctx.textAlign = 'right';
     ctx.font = '700 9px "Space Mono"';
     ctx.fillStyle = 'rgba(215,105,22,0.35)';
-    tiltDraw(angle, x + w - pad, y + 17, () => ctx.fillText('[L] tekst', 0, 0));
+    tiltDraw('right', x + w - pad, y + 17, () => ctx.fillText('[L] tekst', 0, 0));
     ctx.textAlign = 'left';
 
     if (S.prevArtist) {
@@ -430,18 +427,18 @@ function drawRight() {
       ctx.font = '700 10px "Source Sans 3"';
       ctx.fillStyle = 'rgba(215,105,22,0.75)';
       ctx.letterSpacing = '1.5px';
-      tiltDraw(angle, x + w - pad, y + 33, () => ctx.fillText('VORIG', 0, 0));
+      tiltDraw('right', x + w - pad, y + 33, () => ctx.fillText('VORIG', 0, 0));
       ctx.letterSpacing = '0px';
       ctx.font = '600 11px "Source Sans 3"';
       ctx.fillStyle = 'rgba(228,168,70,0.88)';
-      tiltDraw(angle, x + w - pad, y + 47, () => ctx.fillText(clip(S.prevArtist, 130), 0, 0));
+      tiltDraw('right', x + w - pad, y + 47, () => ctx.fillText(clip(S.prevArtist, 130), 0, 0));
       ctx.font = 'italic 11px "Source Sans 3"';
       ctx.fillStyle = 'rgba(195,130,55,0.78)';
-      tiltDraw(angle, x + w - pad, y + 60, () => ctx.fillText(clip(S.prevTitle || '', 130), 0, 0));
+      tiltDraw('right', x + w - pad, y + 60, () => ctx.fillText(clip(S.prevTitle || '', 130), 0, 0));
       ctx.textAlign = 'left';
     }
 
-    // Fact text — centered in content area
+    // Fact text — positioned below VORIG section, centered in remaining space
     ctx.shadowColor = 'rgba(0,0,0,0.65)';
     ctx.shadowBlur = 7;
     ctx.font = 'italic 11px "Source Sans 3"';
@@ -450,25 +447,25 @@ function drawRight() {
       ? S.factList[Math.floor((Date.now() - S.startMs) / 20000) % S.factList.length]
       : (S.fact || '');
     const factLines = wrapLines(curFact, w - pad * 2, 4);
-    const factCenterY = Math.round((contentTop + contentBot) / 2) - ((factLines.length - 1) * 7);
-    factLines.forEach((l, i) => tiltDraw(angle, x + pad, factCenterY + i * 14, () => ctx.fillText(l, 0, 0)));
+    const factCenterY = Math.round((factsTop + contentBot) / 2) - ((factLines.length - 1) * 7);
+    factLines.forEach((l, i) => tiltDraw('right', x + pad, factCenterY + i * 14, () => ctx.fillText(l, 0, 0)));
     ctx.shadowBlur = 0;
   }
 
   // ── Shared: separator + current song ──
   ctx.strokeStyle = 'rgba(160,80,12,0.35)';
   ctx.lineWidth = 1;
-  tiltLine(angle, x + pad, y + h - 88, w - pad * 2);
+  tiltLine('right', x + pad, y + h - 88, w - pad * 2);
 
   ctx.shadowColor = 'rgba(0,0,0,0.85)';
   ctx.shadowBlur = 10;
   ctx.font = 'bold 22px "Playfair Display"';
   ctx.fillStyle = '#fce898';
-  tiltDraw(angle, x + pad, y + h - 60, () => ctx.fillText(clip(S.artist || '—', w - pad * 2), 0, 0));
+  tiltDraw('right', x + pad, y + h - 60, () => ctx.fillText(clip(S.artist || '—', w - pad * 2), 0, 0));
 
   ctx.font = 'italic 13px "Source Sans 3"';
   ctx.fillStyle = 'rgba(248,195,88,0.88)';
-  tiltDraw(angle, x + pad, y + h - 42, () => ctx.fillText(clip(S.title || '—', w - pad * 2), 0, 0));
+  tiltDraw('right', x + pad, y + h - 42, () => ctx.fillText(clip(S.title || '—', w - pad * 2), 0, 0));
 
   ctx.shadowBlur = 0;
   ctx.restore();
