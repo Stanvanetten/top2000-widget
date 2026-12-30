@@ -426,14 +426,11 @@ function drawRight() {
       const totalLines = lyricsState.lines.length;
       const ela = S.duration > 0
         ? Math.min(S.duration, S.elapsed + (Date.now() - S.startMs) / 1000) : 0;
-      const elaSync = Math.max(0, ela - lyricsOffset);
-      const progress = S.duration > 0 ? Math.min(1, elaSync / S.duration) : 0;
+      // timeLine always advances with time; scrubOffset shifts view without freezing
+      const timeLine  = S.duration > 0 ? Math.round((ela / S.duration) * totalLines) : 0;
+      const scrubOff  = S.duration > 0 ? Math.round(-lyricsOffset * totalLines / S.duration) : 0;
       const maxVisible = 5;
-      const curIdx = 0;
-      const startLine = Math.max(0, Math.min(
-        Math.round(progress * totalLines) - curIdx,
-        totalLines - maxVisible
-      ));
+      const startLine = Math.max(0, Math.min(timeLine + scrubOff, totalLines - maxVisible));
       const availH  = contentBot - factsTop;
       const lineH   = Math.min(26, Math.floor(availH / maxVisible));
       const topY    = Math.round(factsTop + lineH * 0.8);
