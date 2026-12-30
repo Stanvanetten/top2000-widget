@@ -130,6 +130,7 @@ let S = {
 
 // ── View state ──
 let viewMode = 'facts'; // 'facts' | 'lyrics'
+let lyricsOffset = 0;  // seconds to subtract from broadcast time (use ← → to sync stream delay)
 let lyricsState = { lines: [], artist: '', loading: false, error: false };
 
 // ── Helpers ──
@@ -403,6 +404,10 @@ function drawRight() {
     ctx.font = '700 9px "Space Mono"';
     ctx.fillStyle = 'rgba(215,105,22,0.60)';
     tiltDraw('right', x + w - pad, y + 17, () => ctx.fillText('[L] feiten', 0, 0));
+    // Sync offset indicator
+    const syncTxt = lyricsOffset === 0 ? '← → sync' : (lyricsOffset > 0 ? '−' : '+') + Math.abs(lyricsOffset) + 's';
+    ctx.fillStyle = lyricsOffset !== 0 ? 'rgba(255,210,80,0.80)' : 'rgba(215,105,22,0.35)';
+    tiltDraw('right', x + w - pad, y + 29, () => ctx.fillText(syncTxt, 0, 0));
     ctx.textAlign = 'left';
 
     ctx.strokeStyle = 'rgba(160,80,12,0.35)';
@@ -421,7 +426,8 @@ function drawRight() {
       const totalLines = lyricsState.lines.length;
       const ela = S.duration > 0
         ? Math.min(S.duration, S.elapsed + (Date.now() - S.startMs) / 1000) : 0;
-      const progress = S.duration > 0 ? Math.min(1, ela / S.duration) : 0;
+      const elaSync = Math.max(0, ela - lyricsOffset);
+      const progress = S.duration > 0 ? Math.min(1, elaSync / S.duration) : 0;
       const maxVisible = 5;
       const curIdx = 2;
       const startLine = Math.max(0, Math.min(
@@ -620,6 +626,10 @@ document.addEventListener('keydown', e => {
   if (e.key === 'f' || e.key === 'F') {
     if (!document.fullscreenElement) document.documentElement.requestFullscreen().catch(()=>{});
     else document.exitFullscreen();
+  }
+  if (viewMode === 'lyrics') {
+    if (e.key === 'ArrowRight') { lyricsOffset = Math.min(60, lyricsOffset + 2); e.preventDefault(); }
+    if (e.key === 'ArrowLeft')  { lyricsOffset = Math.max(-10, lyricsOffset - 2); e.preventDefault(); }
   }
 });
 
