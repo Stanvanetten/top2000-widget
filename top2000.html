@@ -478,7 +478,11 @@ function drawTurntable(now) {
   const pad = 16;
   ctx.globalAlpha = getSongFade();
 
-  if (S.isCommercial) {
+  // Live commercial check: also catch when song elapsed > duration (between API polls)
+  const elaLive = S.duration > 0 ? S.elapsed + (Date.now() - S.startMs) / 1000 : 0;
+  const showCommercial = !!S.isCommercial || (S.duration > 0 && elaLive > S.duration + 8);
+
+  if (showCommercial) {
     ctx.shadowColor = 'rgba(242,165,30,0.4)';
     ctx.shadowBlur = 8;
     ctx.font = 'bold 18px "Playfair Display"';
@@ -903,8 +907,11 @@ async function fetchTracks() {
       elapsed  = Math.max(0,(Date.now()-st)/1000);
     }
 
+    // Commercial when song's end time has passed (API keeps returning last song during ads)
+    const endMs = cur.enddatetime ? new Date(cur.enddatetime).getTime() : Infinity;
+    const isCommercial = Date.now() > endMs;
+
     // Trigger fade-in when song or commercial mode changes
-    const isCommercial = !rank;
     if ((rank && rank !== S.rank) || isCommercial !== !!S.isCommercial) {
       songFadeAlpha = 0;
       songFadeStart = Date.now();
