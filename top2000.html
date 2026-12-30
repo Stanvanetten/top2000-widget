@@ -457,15 +457,35 @@ function drawRight() {
   ctx.lineWidth = 1;
   tiltLine('right', x + pad, y + h - 88, w - pad * 2);
 
+  // Year + chart movement (between separator and artist name)
+  if (S.year || S.chartPrev !== undefined) {
+    let meta = '';
+    if (S.year) meta += String(S.year);
+    if (S.rank && S.chartPrev) {
+      const diff = S.chartPrev - S.rank;
+      if (meta) meta += '   ';
+      meta += diff > 0 ? '▲ ' + diff : diff < 0 ? '▼ ' + Math.abs(diff) : '—';
+    } else if (S.rank && !S.chartPrev) {
+      if (meta) meta += '   ';
+      meta += 'nieuw';
+    }
+    if (meta) {
+      ctx.font = '10px "Space Mono"';
+      ctx.fillStyle = 'rgba(215,105,22,0.72)';
+      ctx.shadowBlur = 0;
+      tiltDraw('right', x + pad, y + h - 74, () => ctx.fillText(meta, 0, 0));
+    }
+  }
+
   ctx.shadowColor = 'rgba(0,0,0,0.85)';
   ctx.shadowBlur = 10;
   ctx.font = 'bold 22px "Playfair Display"';
   ctx.fillStyle = '#fce898';
-  tiltDraw('right', x + pad, y + h - 60, () => ctx.fillText(clip(S.artist || '—', w - pad * 2), 0, 0));
+  tiltDraw('right', x + pad, y + h - 57, () => ctx.fillText(clip(S.artist || '—', w - pad * 2), 0, 0));
 
   ctx.font = 'italic 13px "Source Sans 3"';
   ctx.fillStyle = 'rgba(248,195,88,0.88)';
-  tiltDraw('right', x + pad, y + h - 42, () => ctx.fillText(clip(S.title || '—', w - pad * 2), 0, 0));
+  tiltDraw('right', x + pad, y + h - 40, () => ctx.fillText(clip(S.title || '—', w - pad * 2), 0, 0));
 
   ctx.shadowBlur = 0;
   ctx.restore();
@@ -480,7 +500,7 @@ function drawTurntable(now) {
 
   // Live commercial check: also catch when song elapsed > duration (between API polls)
   const elaLive = S.duration > 0 ? S.elapsed + (Date.now() - S.startMs) / 1000 : 0;
-  const showCommercial = !!S.isCommercial || (S.duration > 0 && elaLive > S.duration + 8);
+  const showCommercial = !!S.isCommercial || (S.duration > 0 && elaLive > S.duration + 3);
 
   if (showCommercial) {
     ctx.shadowColor = 'rgba(242,165,30,0.4)';
@@ -860,10 +880,12 @@ async function loadChart() {
     const r = await fetch(CHARTS);
     const d = await r.json();
     chart = (d.positions||[]).map(p=>({
-      rank:  p.position?.current,
-      artist:p.track?.artist  ||'',
-      title: p.track?.title   ||'',
-      cover: p.track?.coverUrl||'',
+      rank:     p.position?.current,
+      prevRank: p.position?.previous || null,
+      artist:   p.track?.artist   ||'',
+      title:    p.track?.title    ||'',
+      cover:    p.track?.coverUrl ||'',
+      year:     p.track?.year || p.track?.releaseYear || null,
     }));
   } catch(e) {}
 }
@@ -881,11 +903,13 @@ async function fetchTracks() {
     const title  = strip(cur.title);
     const cover  = cur.image_url_400x400||cur.image_url_200x200||'';
 
-    // Upcoming
+    // Upcoming + chart metadata for current song
     let upcoming = [];
+    let year = null, chartPrev = null;
     if (rank && chart.length) {
       const idx = chart.findIndex(s=>s.rank===rank);
       if (idx > 0) upcoming = chart.slice(Math.max(0,idx-5),idx).reverse();
+      if (idx >= 0) { year = chart[idx].year; chartPrev = chart[idx].prevRank; }
     }
 
     // Previous
@@ -918,7 +942,7 @@ async function fetchTracks() {
     }
 
     S = {
-      rank, artist, title, cover, isCommercial,
+      rank, artist, title, cover, isCommercial, year, chartPrev,
       prevRank:  prev ? rnk(prev.title)||0 : 0,
       prevArtist:prev ? (prev.artist||'')  : '',
       prevTitle: prev ? strip(prev.title)  : '',
