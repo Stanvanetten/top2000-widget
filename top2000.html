@@ -131,7 +131,7 @@ let S = {
 // ── View state ──
 let viewMode = 'facts'; // 'facts' | 'lyrics'
 let lyricsOffset = 0;  // seconds to subtract from broadcast time (use ← → to sync stream delay)
-let lyricsState = { lines: [], artist: '', loading: false, error: false };
+let lyricsState = { lines: [], artist: '', title: '', loading: false, error: false };
 
 // ── Helpers ──
 function fmt(s) {
@@ -635,9 +635,9 @@ document.addEventListener('keydown', e => {
 
 async function tryFetchLyrics() {
   if (!S.artist || !S.title) return;
-  if (lyricsState.artist === S.artist && !lyricsState.error) return;
+  if (lyricsState.artist === S.artist && lyricsState.title === S.title && !lyricsState.error) return;
   lyricsState.loading = true; lyricsState.error = false;
-  lyricsState.artist = S.artist; lyricsState.lines = [];
+  lyricsState.artist = S.artist; lyricsState.title = S.title; lyricsState.lines = [];
   try {
     const r = await fetch(
       `https://api.lyrics.ovh/v1/${encodeURIComponent(S.artist)}/${encodeURIComponent(S.title)}`
@@ -970,10 +970,15 @@ async function fetchTracks() {
     const endMs = cur.enddatetime ? new Date(cur.enddatetime).getTime() : Infinity;
     const isCommercial = Date.now() > endMs;
 
-    // Trigger fade-in when song or commercial mode changes
+    // Trigger fade-in when song or commercial mode changes; clear stale lyrics
     if ((rank && rank !== S.rank) || isCommercial !== !!S.isCommercial) {
       songFadeAlpha = 0;
       songFadeStart = Date.now();
+      if (rank && rank !== S.rank) {
+        lyricsState.lines = []; lyricsState.artist = ''; lyricsState.title = '';
+        lyricsState.loading = false; lyricsState.error = false;
+        if (viewMode === 'lyrics') tryFetchLyrics();
+      }
     }
 
     S = {
